@@ -1,0 +1,30 @@
+# ==============================================================================
+# Caddy v2 - Proxy inverso HTTPS + WebSockets (WSS) para AWS EC2 Windows Server
+# Desarrollado por Jetsamin Bello Gonzales · Plataforma de Control IoT · 2026
+# ==============================================================================
+# Instrucciones:
+# 1. Reemplaza [TU_DOMINIO] por tu subdominio real de DuckDNS.
+# 2. Guarda este archivo junto a caddy.exe (ej. C:\caddy\Caddyfile).
+# 3. Caddy gestiona automaticamente TLS (Let's Encrypt), redireccion HTTP->HTTPS
+#    y upgrade nativo de WebSockets (WSS) en /ws/vehiculos/* y /ws/dispositivos/*.
+# ==============================================================================
+
+[TU_DOMINIO].duckdns.org {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8000
+
+	log {
+		output file C:/caddy/logs/iot-backend.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}
