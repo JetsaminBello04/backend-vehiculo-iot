@@ -1,6 +1,5 @@
 """Repositorio de reservas exclusivas de exhibición para visitantes invitados."""
 
-from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.exceptions import ConflictError
@@ -89,48 +88,28 @@ class InvitadoRepository(BaseRepository):
         identificador_visitante: str,
         duracion_seg: int,
     ) -> ReservaExhibicionEntity:
-        """Reserva de forma atómica con FOR UPDATE sobre la unidad y limpieza de vencidas."""
-        now = datetime.now(timezone.utc)
-        expira = now + timedelta(seconds=int(duracion_seg))
+        """Reserva de forma atómica invocando `pa_iniciar_reserva_invitado`."""
         try:
-            with self._db.transaction() as conn:
-                cursor = conn.cursor(dictionary=True)
-                try:
-                    cursor.execute(
-                        "SELECT id, estado_comercial, activo FROM unidades_iot WHERE id = %s FOR UPDATE",
-                        (int(vehiculo_id),),
-                    )
-                    unit = cursor.fetchone()
-                    if not unit or not bool(unit["activo"]) or unit["estado_comercial"] != "EXHIBICION":
-                        raise ConflictError(
-                            "La unidad no se encuentra activa en modo EXHIBICION.",
-                            error_code="UNIDAD_NO_EXHIBICION",
-                        )
-                    cursor.execute(
-                        "UPDATE reservas_exhibicion SET estado = 'EXPIRADA', cerrada_en = expira_en "
-                        "WHERE vehiculo_id = %s AND estado = 'ACTIVA' AND expira_en <= CURRENT_TIMESTAMP",
-                        (int(vehiculo_id),),
-                    )
-                    cursor.execute(
-                        "INSERT INTO reservas_exhibicion "
-                        "(vehiculo_id, usuario_invitado_id, identificador_visitante, estado, "
-                        "duracion_seg, inicia_en, expira_en) "
-                        "VALUES (%s, %s, %s, 'ACTIVA', %s, %s, %s)",
-                        (
-                            int(vehiculo_id),
-                            usuario_invitado_id,
-                            identificador_visitante.strip()[:80],
-                            int(duracion_seg),
-                            now.replace(tzinfo=None),
-                            expira.replace(tzinfo=None),
-                        ),
-                    )
-                    reserva_id = int(cursor.lastrowid)
-                finally:
-                    cursor.close()
+            rows = self._db.call_procedure(
+                "pa_iniciar_reserva_invitado",
+                (
+                    int(vehiculo_id),
+                    usuario_invitado_id,
+                    identificador_visitante.strip()[:80],
+                    int(duracion_seg),
+                ),
+                commit=True,
+            )
+            reserva_id = int(rows[0]["id"])
         except ConflictError:
             raise
         except Exception as exc:
+            errno = getattr(exc, "errno", None)
+            if errno == 1644:
+                raise ConflictError(
+                    "La unidad no se encuentra activa en modo EXHIBICION.",
+                    error_code="UNIDAD_NO_EXHIBICION",
+                ) from exc
             translated = self.translate_sql_error(exc)
             if isinstance(translated, ConflictError):
                 raise ConflictError(
@@ -145,9 +124,12 @@ class InvitadoRepository(BaseRepository):
         return created
 
     def cerrar_reserva(self, reserva_id: int, estado_final: str) -> Optional[ReservaExhibicionEntity]:
-        self._db.execute(
-            "UPDATE reservas_exhibicion SET estado = %s, cerrada_en = CURRENT_TIMESTAMP "
-            "WHERE id = %s AND estado = 'ACTIVA'",
-            (estado_final.upper(), int(reserva_id)),
-        )
+        try:
+            self._db.call_procedure(
+                "pa_cerrar_reserva_invitado",
+                (int(reserva_id), estado_final.upper()),
+                commit=True,
+            )
+        except Exception as exc:
+            raise self.translate_sql_error(exc) from exc
         return self.find_by_id(reserva_id)

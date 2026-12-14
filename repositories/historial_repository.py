@@ -63,10 +63,8 @@ class HistorialRepository(BaseRepository):
         estado: str = "ACEPTADO",
         duracion_ms: Optional[int] = None,
     ) -> HistorialComandoEntity:
-        new_id = self._db.execute(
-            "INSERT INTO historial_comandos "
-            "(vehiculo_id, comando_id, usuario_id, codigo_fisico, origen, estado, duracion_ms) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        rows = self._db.call_procedure(
+            "pa_registrar_historial_comando",
             (
                 int(vehiculo_id),
                 comando_id,
@@ -76,7 +74,9 @@ class HistorialRepository(BaseRepository):
                 estado.strip().upper()[:40],
                 duracion_ms,
             ),
+            commit=True,
         )
+        new_id = int(rows[0]["id"])
         created = self.find_by_id(new_id)
         if created is None:
             raise RuntimeError("No se pudo recuperar el registro de historial.")
@@ -89,21 +89,13 @@ class HistorialRepository(BaseRepository):
         limit: int = 25,
         origen: Optional[str] = None,
     ) -> List[HistorialComandoEntity]:
-        params: List[Any] = [int(vehiculo_id)]
-        extra = ""
-        if origen:
-            extra = "AND UPPER(h.origen) = %s "
-            params.append(origen.strip().upper())
-        params.append(max(1, min(100, int(limit))))
-        rows = self._db.fetch_all(
-            "SELECT h.id, h.vehiculo_id, h.comando_id, h.usuario_id, h.codigo_fisico, "
-            "h.origen, h.estado, h.duracion_ms, h.creado_en, "
-            "c.nombre AS nombre_comando, c.codigo_logico "
-            "FROM historial_comandos h "
-            "LEFT JOIN comandos_unidad c ON c.id = h.comando_id "
-            f"WHERE h.vehiculo_id = %s {extra}"
-            "ORDER BY h.creado_en DESC, h.id DESC LIMIT %s",
-            tuple(params),
+        rows = self._db.call_procedure(
+            "pa_listar_historial_unidad",
+            (
+                int(vehiculo_id),
+                max(1, min(100, int(limit))),
+                origen.strip().upper() if origen else None,
+            ),
         )
         return [self._to_entity(r) for r in rows]
 

@@ -29,14 +29,7 @@ class SecuenciaRepository(BaseRepository):
         )
 
     def find_pasos(self, rutina_id: int) -> List[PasoRutinaEntity]:
-        rows = self._db.fetch_all(
-            "SELECT p.id, p.rutina_id, p.orden, p.comando_id, p.duracion_ms, p.pausa_ms, "
-            "c.nombre AS nombre_comando, c.codigo_fisico, c.codigo_logico "
-            "FROM pasos_rutina p "
-            "JOIN comandos_unidad c ON c.id = p.comando_id "
-            "WHERE p.rutina_id = %s ORDER BY p.orden ASC",
-            (int(rutina_id),),
-        )
+        rows = self._db.call_procedure("pa_listar_pasos_rutina", (int(rutina_id),))
         return [self._paso_to_entity(r) for r in rows]
 
     def find_paso_by_id(self, paso_id: int) -> Optional[PasoRutinaEntity]:
@@ -83,11 +76,7 @@ class SecuenciaRepository(BaseRepository):
         return [self._row_to_rutina(r) for r in rows]
 
     def find_by_vehiculo(self, vehiculo_id: int) -> List[RutinaEntity]:
-        rows = self._db.fetch_all(
-            "SELECT id, vehiculo_id, modelo_id, nombre, descripcion, ambito, propietario_id, "
-            "activo, creado_en FROM rutinas_autonomas WHERE vehiculo_id = %s ORDER BY id ASC",
-            (int(vehiculo_id),),
-        )
+        rows = self._db.call_procedure("pa_listar_rutinas_unidad", (int(vehiculo_id),))
         return [self._row_to_rutina(r) for r in rows]
 
     def create(
@@ -101,31 +90,34 @@ class SecuenciaRepository(BaseRepository):
         propietario_id: Optional[int],
         pasos: Optional[List[Tuple[int, int, int, int]]] = None,
     ) -> RutinaEntity:
-        """Crea una rutina y sus pasos opcionales `(orden, comando_id, duracion_ms, pausa_ms)`."""
+        """Crea una rutina y sus pasos opcionales invocando `pa_crear_rutina` y `pa_agregar_paso_rutina`."""
         try:
             with self._db.transaction() as conn:
                 cursor = conn.cursor()
                 try:
-                    cursor.execute(
-                        "INSERT INTO rutinas_autonomas "
-                        "(vehiculo_id, modelo_id, nombre, descripcion, ambito, propietario_id, activo) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, TRUE)",
-                        (
+                    cursor.callproc(
+                        "pa_crear_rutina",
+                        [
                             int(vehiculo_id),
                             modelo_id,
                             nombre.strip(),
                             descripcion.strip(),
                             ambito.upper(),
                             propietario_id if ambito.upper() == "PRIVADA" else None,
-                        ),
+                        ],
                     )
-                    rutina_id = int(cursor.lastrowid)
+                    rutina_id = 0
+                    for res in cursor.stored_results():
+                        row = res.fetchone()
+                        if row:
+                            rutina_id = int(row[0])
                     for orden, cmd_id, dur_ms, pausa_ms in pasos or []:
-                        cursor.execute(
-                            "INSERT INTO pasos_rutina (rutina_id, comando_id, orden, duracion_ms, pausa_ms) "
-                            "VALUES (%s, %s, %s, %s, %s)",
-                            (rutina_id, int(cmd_id), int(orden), int(dur_ms), int(pausa_ms)),
+                        cursor.callproc(
+                            "pa_agregar_paso_rutina",
+                            [rutina_id, int(cmd_id), int(orden), int(dur_ms), int(pausa_ms)],
                         )
+                        for res in cursor.stored_results():
+                            res.fetchall()
                 finally:
                     cursor.close()
         except Exception as exc:
@@ -145,18 +137,16 @@ class SecuenciaRepository(BaseRepository):
     ) -> Optional[RutinaEntity]:
         if self.find_by_id(rutina_id) is None:
             return None
-        self._db.execute(
-            "UPDATE rutinas_autonomas SET nombre = %s, descripcion = %s, activo = %s WHERE id = %s",
-            (nombre.strip(), descripcion.strip(), bool(activo), int(rutina_id)),
+        self._db.call_procedure(
+            "pa_actualizar_rutina",
+            (int(rutina_id), nombre.strip(), descripcion.strip(), bool(activo)),
+            commit=True,
         )
         return self.find_by_id(rutina_id)
 
     def delete(self, rutina_id: int) -> bool:
-        affected = self._db.execute(
-            "DELETE FROM rutinas_autonomas WHERE id = %s",
-            (int(rutina_id),),
-        )
-        return affected > 0
+        rows = self._db.call_procedure("pa_eliminar_rutina", (int(rutina_id),), commit=True)
+        return bool(rows and int(rows[0].get("filas_eliminadas") or 0) > 0)
 
     def add_paso(
         self,
@@ -168,11 +158,12 @@ class SecuenciaRepository(BaseRepository):
         pausa_ms: int,
     ) -> PasoRutinaEntity:
         try:
-            paso_id = self._db.execute(
-                "INSERT INTO pasos_rutina (rutina_id, comando_id, orden, duracion_ms, pausa_ms) "
-                "VALUES (%s, %s, %s, %s, %s)",
+            rows = self._db.call_procedure(
+                "pa_agregar_paso_rutina",
                 (int(rutina_id), int(comando_id), int(orden), int(duracion_ms), int(pausa_ms)),
+                commit=True,
             )
+            paso_id = int(rows[0]["id"])
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
         created = self.find_paso_by_id(paso_id)
@@ -192,21 +183,18 @@ class SecuenciaRepository(BaseRepository):
         if self.find_paso_by_id(paso_id) is None:
             return None
         try:
-            self._db.execute(
-                "UPDATE pasos_rutina SET comando_id = %s, orden = %s, duracion_ms = %s, pausa_ms = %s "
-                "WHERE id = %s",
-                (int(comando_id), int(orden), int(duracion_ms), int(pausa_ms), int(paso_id)),
+            self._db.call_procedure(
+                "pa_actualizar_paso_rutina",
+                (int(paso_id), int(comando_id), int(orden), int(duracion_ms), int(pausa_ms)),
+                commit=True,
             )
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
         return self.find_paso_by_id(paso_id)
 
     def delete_paso(self, paso_id: int) -> bool:
-        affected = self._db.execute(
-            "DELETE FROM pasos_rutina WHERE id = %s",
-            (int(paso_id),),
-        )
-        return affected > 0
+        rows = self._db.call_procedure("pa_eliminar_paso_rutina", (int(paso_id),), commit=True)
+        return bool(rows and int(rows[0].get("filas_eliminadas") or 0) > 0)
 
     def reorder_pasos(self, rutina_id: int, orden_ids: List[int]) -> List[PasoRutinaEntity]:
         """Reordena atómicamente los pasos usando offset +10000 para evitar colisión de uk_paso_rutina_orden."""

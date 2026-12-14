@@ -62,10 +62,8 @@ class BitacoraRepository(BaseRepository):
             if detalle_json is not None
             else None
         )
-        new_id = self._db.execute(
-            "INSERT INTO bitacora_auditoria "
-            "(usuario_id, rol_actor, accion, recurso_tipo, recurso_id, resultado, detalle_json) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        rows = self._db.call_procedure(
+            "pa_registrar_bitacora",
             (
                 usuario_id,
                 rol_actor.upper(),
@@ -75,7 +73,9 @@ class BitacoraRepository(BaseRepository):
                 resultado.upper(),
                 serialized,
             ),
+            commit=True,
         )
+        new_id = int(rows[0]["id"])
         created = self.find_by_id(new_id)
         if created is None:
             raise RuntimeError("No se pudo recuperar el evento de auditoría.")

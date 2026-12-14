@@ -109,7 +109,7 @@ classDiagram
    Invoke-WebRequest -Uri "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem" -OutFile "C:\certs\rds-global-bundle.pem"
    mysql --host="[TU-INSTANCIA].xxxxxxxx.[REGION].rds.amazonaws.com" --port=3306 --user=admin -p --ssl-mode=VERIFY_IDENTITY --ssl-ca="C:/certs/rds-global-bundle.pem" < database/schema.sql
    ```
-   Crea el usuario dedicado `iot_app` con privilegios mínimos (`SELECT, INSERT, UPDATE, DELETE` + `REQUIRE SSL`) y cambia de inmediato las contraseñas semilla.
+   Crea el usuario dedicado `iot_app` con privilegios mínimos (`GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE ON vehiculo_iot.* TO 'iot_app'@'%'` + `REQUIRE SSL`) y cambia de inmediato las contraseñas semilla.
 4. **Entorno virtual y `.env`:**
    - Copia `.env.example` a `.env`, genera `JWT_SECRET` y `HARDWARE_WS_TOKEN` con `python -c "import secrets; print(secrets.token_urlsafe(48))"`, apunta `DB_SSL_CA=C:/certs/rds-global-bundle.pem` y configura `CORS_ORIGINS=https://[USUARIO_GITHUB].github.io`.
    - `GOOGLE_CLIENT_ID`, `GEMINI_API_KEY` y `GROQ_API_KEY` pueden dejarse vacíos sin afectar el arranque.

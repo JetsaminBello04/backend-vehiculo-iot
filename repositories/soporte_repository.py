@@ -1,6 +1,5 @@
 """Repositorio de pases temporales de soporte técnico otorgados al ADMIN."""
 
-from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from domain.entities import PaseSoporteEntity
@@ -110,31 +109,30 @@ class SoporteRepository(BaseRepository):
         duracion_min: int,
         admin_autorizado_id: Optional[int] = None,
     ) -> PaseSoporteEntity:
-        now = datetime.now(timezone.utc)
-        expira = now + timedelta(minutes=int(duracion_min))
-        new_id = self._db.execute(
-            "INSERT INTO pases_soporte "
-            "(vehiculo_id, propietario_id, admin_autorizado_id, motivo, estado, duracion_min, inicia_en, expira_en) "
-            "VALUES (%s, %s, %s, %s, 'ACTIVO', %s, %s, %s)",
-            (
-                int(vehiculo_id),
-                int(propietario_id),
-                admin_autorizado_id,
-                motivo.strip()[:255],
-                int(duracion_min),
-                now.replace(tzinfo=None),
-                expira.replace(tzinfo=None),
-            ),
-        )
+        try:
+            rows = self._db.call_procedure(
+                "pa_otorgar_pase_soporte",
+                (
+                    int(vehiculo_id),
+                    int(propietario_id),
+                    admin_autorizado_id,
+                    motivo.strip()[:255],
+                    int(duracion_min),
+                ),
+                commit=True,
+            )
+            new_id = int(rows[0]["id"])
+        except Exception as exc:
+            raise self.translate_sql_error(exc) from exc
         created = self.find_by_id(new_id)
         if created is None:
             raise RuntimeError("No se pudo recuperar el pase de soporte recién creado.")
         return created
 
     def revocar(self, pase_id: int, revocado_por_id: Optional[int] = None) -> Optional[PaseSoporteEntity]:
-        self._db.execute(
-            "UPDATE pases_soporte SET estado = 'REVOCADO', revocado_en = CURRENT_TIMESTAMP, "
-            "revocado_por_id = %s WHERE id = %s AND estado = 'ACTIVO'",
-            (revocado_por_id, int(pase_id)),
+        self._db.call_procedure(
+            "pa_revocar_pase_soporte",
+            (int(pase_id), revocado_por_id),
+            commit=True,
         )
         return self.find_by_id(pase_id)

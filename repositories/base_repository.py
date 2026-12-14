@@ -48,4 +48,10 @@ class BaseRepository(ABC):
                     "Los datos enviados violan una restricción de integridad de la base de datos.",
                     error_code="INTEGRITY_ERROR",
                 )
+            if errno == 1644:
+                msg = getattr(exc, "msg", None) or str(exc)
+                return ValidationDomainError(
+                    str(msg),
+                    error_code="STORED_PROCEDURE_RULE",
+                )
         return exc

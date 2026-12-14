@@ -46,8 +46,8 @@ class VehiculoRepository(BaseRepository):
         )
 
     def find_by_id(self, entity_id: int) -> Optional[VehiculoEntity]:
-        row = self._db.fetch_one(f"{self._SELECT_BASE} WHERE u.id = %s", (int(entity_id),))
-        return self._to_entity(row) if row else None
+        rows = self._db.call_procedure("pa_obtener_unidad", (int(entity_id),))
+        return self._to_entity(rows[0]) if rows else None
 
     def find_all(
         self,
@@ -56,6 +56,9 @@ class VehiculoRepository(BaseRepository):
         modelo_id: Optional[int] = None,
         solo_activos: Optional[bool] = None,
     ) -> List[VehiculoEntity]:
+        if estado_comercial is None and modelo_id is None and solo_activos is not True:
+            rows = self._db.call_procedure("pa_listar_unidades")
+            return [self._to_entity(r) for r in rows]
         clauses: List[str] = []
         params: List[Any] = []
         if estado_comercial:
@@ -105,11 +108,8 @@ class VehiculoRepository(BaseRepository):
         propietario_id: Optional[int] = None,
     ) -> VehiculoEntity:
         try:
-            new_id = self._db.execute(
-                "INSERT INTO unidades_iot "
-                "(nombre, modelo_id, modelo_texto, numero_serie, controlador_hw, descripcion, "
-                "estado_comercial, propietario_id, activo) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE)",
+            rows = self._db.call_procedure(
+                "pa_crear_unidad",
                 (
                     nombre.strip(),
                     modelo_id,
@@ -120,12 +120,9 @@ class VehiculoRepository(BaseRepository):
                     estado_comercial.upper(),
                     propietario_id,
                 ),
+                commit=True,
             )
-            self._db.execute(
-                "INSERT IGNORE INTO telemetria_instantanea (vehiculo_id, ultimo_comando_id, hw_en_linea) "
-                "VALUES (%s, NULL, FALSE)",
-                (new_id,),
-            )
+            new_id = int(rows[0]["id"])
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
         created = self.find_by_id(new_id)
@@ -150,11 +147,10 @@ class VehiculoRepository(BaseRepository):
         if current is None:
             return None
         try:
-            self._db.execute(
-                "UPDATE unidades_iot SET nombre = %s, modelo_id = %s, modelo_texto = %s, "
-                "numero_serie = %s, controlador_hw = %s, descripcion = %s, "
-                "estado_comercial = %s, activo = %s WHERE id = %s",
+            self._db.call_procedure(
+                "pa_actualizar_unidad",
                 (
+                    int(vehiculo_id),
                     nombre.strip() if nombre is not None else current.nombre,
                     modelo_id if modelo_id is not None else current.modelo_id,
                     modelo_texto.strip() if modelo_texto is not None else current.modelo_texto,
@@ -163,8 +159,8 @@ class VehiculoRepository(BaseRepository):
                     descripcion.strip() if descripcion is not None else current.descripcion,
                     estado_comercial.upper() if estado_comercial is not None else current.estado_comercial,
                     bool(activo) if activo is not None else current.activo,
-                    int(vehiculo_id),
                 ),
+                commit=True,
             )
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
@@ -179,48 +175,25 @@ class VehiculoRepository(BaseRepository):
         asignado_por_id: int,
         motivo: str,
     ) -> Tuple[Optional[VehiculoEntity], Optional[int]]:
-        """Asigna propietario con bloqueo FOR UPDATE, guarda trazabilidad y revoca soportes activos."""
-        with self._db.transaction() as conn:
-            cursor = conn.cursor(dictionary=True)
-            try:
-                cursor.execute(
-                    "SELECT id, propietario_id FROM unidades_iot WHERE id = %s FOR UPDATE",
-                    (int(vehiculo_id),),
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return None, None
-                anterior_id = (
-                    int(row["propietario_id"]) if row.get("propietario_id") is not None else None
-                )
-                estado_final = (
-                    nuevo_estado_comercial.upper()
-                    if nuevo_estado_comercial
-                    else ("VENDIDO" if nuevo_propietario_id is not None else "DISPONIBLE")
-                )
-                cursor.execute(
-                    "UPDATE unidades_iot SET propietario_id = %s, estado_comercial = %s WHERE id = %s",
-                    (nuevo_propietario_id, estado_final, int(vehiculo_id)),
-                )
-                cursor.execute(
-                    "INSERT INTO trazabilidad_propietarios "
-                    "(vehiculo_id, propietario_anterior_id, propietario_nuevo_id, asignado_por_id, motivo) "
-                    "VALUES (%s, %s, %s, %s, %s)",
-                    (
-                        int(vehiculo_id),
-                        anterior_id,
-                        nuevo_propietario_id,
-                        int(asignado_por_id),
-                        motivo.strip()[:255],
-                    ),
-                )
-                cursor.execute(
-                    "UPDATE pases_soporte SET estado = 'REVOCADO', revocado_en = CURRENT_TIMESTAMP, "
-                    "revocado_por_id = %s WHERE vehiculo_id = %s AND estado = 'ACTIVO'",
-                    (int(asignado_por_id), int(vehiculo_id)),
-                )
-            finally:
-                cursor.close()
+        """Asigna propietario atómicamente mediante `pa_asignar_propietario_unidad`."""
+        try:
+            rows = self._db.call_procedure(
+                "pa_asignar_propietario_unidad",
+                (
+                    int(vehiculo_id),
+                    nuevo_propietario_id,
+                    nuevo_estado_comercial.upper() if nuevo_estado_comercial else None,
+                    int(asignado_por_id),
+                    motivo.strip()[:255],
+                ),
+                commit=True,
+            )
+        except Exception as exc:
+            raise self.translate_sql_error(exc) from exc
+        if not rows or not int(rows[0].get("encontrada") or 0):
+            return None, None
+        anterior_raw = rows[0].get("propietario_anterior_id")
+        anterior_id = int(anterior_raw) if anterior_raw is not None else None
         return self.find_by_id(vehiculo_id), anterior_id
 
     def find_owner_history(self, vehiculo_id: int) -> List[TrazabilidadPropietarioEntity]:
@@ -253,32 +226,14 @@ class VehiculoRepository(BaseRepository):
         ]
 
     def delete_hybrid(self, vehiculo_id: int) -> Tuple[bool, str]:
-        """Baja lógica si conserva historial/trazabilidad/reservas/soporte; eliminación física si no."""
-        if self.find_by_id(vehiculo_id) is None:
+        """Baja híbrida invocando `pa_eliminar_unidad_hibrida`."""
+        rows = self._db.call_procedure("pa_eliminar_unidad_hibrida", (int(vehiculo_id),), commit=True)
+        if not rows:
             return False, ""
-        has_refs = False
-        for tbl in (
-            "historial_comandos",
-            "trazabilidad_propietarios",
-            "reservas_exhibicion",
-            "pases_soporte",
-        ):
-            ref = self._db.fetch_one(
-                f"SELECT id FROM {tbl} WHERE vehiculo_id = %s LIMIT 1",
-                (int(vehiculo_id),),
-            )
-            if ref:
-                has_refs = True
-                break
-        if has_refs:
-            self._db.execute(
-                "UPDATE unidades_iot SET activo = FALSE, estado_comercial = 'INACTIVO', "
-                "dado_baja_en = COALESCE(dado_baja_en, CURRENT_TIMESTAMP) WHERE id = %s",
-                (int(vehiculo_id),),
-            )
-            return True, "BAJA_LOGICA"
-        self._db.execute("DELETE FROM unidades_iot WHERE id = %s", (int(vehiculo_id),))
-        return True, "ELIMINACION_FISICA"
+        modo = str(rows[0].get("modo_baja") or "")
+        if modo == "NO_ENCONTRADO" or not modo:
+            return False, ""
+        return True, modo
 
     def upsert_telemetry(
         self,
@@ -287,10 +242,7 @@ class VehiculoRepository(BaseRepository):
         ultimo_comando_id: Optional[int] = None,
         hw_en_linea: Optional[bool] = None,
     ) -> None:
-        current = self._db.fetch_one(
-            "SELECT ultimo_comando_id, hw_en_linea FROM telemetria_instantanea WHERE vehiculo_id = %s",
-            (int(vehiculo_id),),
-        )
+        current = self.get_telemetry(vehiculo_id)
         cmd_id = (
             ultimo_comando_id
             if ultimo_comando_id is not None
@@ -301,23 +253,15 @@ class VehiculoRepository(BaseRepository):
             if hw_en_linea is not None
             else (bool(current.get("hw_en_linea")) if current else False)
         )
-        self._db.execute(
-            "INSERT INTO telemetria_instantanea (vehiculo_id, ultimo_comando_id, hw_en_linea) "
-            "VALUES (%s, %s, %s) "
-            "ON DUPLICATE KEY UPDATE ultimo_comando_id = VALUES(ultimo_comando_id), "
-            "hw_en_linea = VALUES(hw_en_linea), actualizado_en = CURRENT_TIMESTAMP",
+        self._db.call_procedure(
+            "pa_actualizar_telemetria_unidad",
             (int(vehiculo_id), cmd_id, hw),
+            commit=True,
         )
 
     def get_telemetry(self, vehiculo_id: int) -> Optional[Dict[str, Any]]:
-        return self._db.fetch_one(
-            "SELECT t.vehiculo_id, t.ultimo_comando_id, t.hw_en_linea, t.actualizado_en, "
-            "c.nombre AS comando_nombre, c.codigo_logico, c.codigo_fisico, c.duracion_ms "
-            "FROM telemetria_instantanea t "
-            "LEFT JOIN comandos_unidad c ON c.id = t.ultimo_comando_id "
-            "WHERE t.vehiculo_id = %s",
-            (int(vehiculo_id),),
-        )
+        rows = self._db.call_procedure("pa_obtener_telemetria_unidad", (int(vehiculo_id),))
+        return rows[0] if rows else None
 
     def count_by_estado(self) -> Dict[str, int]:
         rows = self._db.fetch_all(

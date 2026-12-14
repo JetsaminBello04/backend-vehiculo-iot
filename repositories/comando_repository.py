@@ -47,12 +47,7 @@ class ComandoRepository(BaseRepository):
         return [self._to_entity(r) for r in rows]
 
     def find_by_vehiculo(self, vehiculo_id: int) -> List[ComandoUnidadEntity]:
-        rows = self._db.fetch_all(
-            "SELECT id, vehiculo_id, codigo_logico, codigo_fisico, nombre, descripcion, "
-            "categoria, protegido, duracion_ms, permitido_invitado, activo "
-            "FROM comandos_unidad WHERE vehiculo_id = %s ORDER BY codigo_logico ASC",
-            (int(vehiculo_id),),
-        )
+        rows = self._db.call_procedure("pa_listar_comandos_unidad", (int(vehiculo_id),))
         return [self._to_entity(r) for r in rows]
 
     def find_by_vehiculo_and_codigo_logico(
@@ -105,11 +100,8 @@ class ComandoRepository(BaseRepository):
     ) -> ComandoUnidadEntity:
         norm_dur = int(duracion_ms) if duracion_ms and int(duracion_ms) > 0 else None
         try:
-            new_id = self._db.execute(
-                "INSERT INTO comandos_unidad "
-                "(vehiculo_id, codigo_logico, codigo_fisico, nombre, descripcion, categoria, "
-                "protegido, duracion_ms, permitido_invitado, activo) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            rows = self._db.call_procedure(
+                "pa_crear_comando_validado",
                 (
                     int(vehiculo_id),
                     int(codigo_logico),
@@ -122,7 +114,9 @@ class ComandoRepository(BaseRepository):
                     bool(permitido_invitado),
                     bool(activo),
                 ),
+                commit=True,
             )
+            new_id = int(rows[0]["id"])
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
         created = self.find_by_id(new_id)
@@ -151,10 +145,10 @@ class ComandoRepository(BaseRepository):
             else current.duracion_ms
         )
         try:
-            self._db.execute(
-                "UPDATE comandos_unidad SET nombre = %s, codigo_fisico = %s, descripcion = %s, "
-                "duracion_ms = %s, permitido_invitado = %s, activo = %s WHERE id = %s",
+            self._db.call_procedure(
+                "pa_actualizar_comando_validado",
                 (
+                    int(comando_id),
                     nombre.strip() if nombre is not None else current.nombre,
                     int(codigo_fisico) if codigo_fisico is not None else current.codigo_fisico,
                     descripcion.strip() if descripcion is not None else current.descripcion,
@@ -163,8 +157,8 @@ class ComandoRepository(BaseRepository):
                     if permitido_invitado is not None
                     else current.permitido_invitado,
                     bool(activo) if activo is not None else current.activo,
-                    int(comando_id),
                 ),
+                commit=True,
             )
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
@@ -172,11 +166,12 @@ class ComandoRepository(BaseRepository):
 
     def delete(self, comando_id: int) -> bool:
         try:
-            affected = self._db.execute(
-                "DELETE FROM comandos_unidad WHERE id = %s",
+            rows = self._db.call_procedure(
+                "pa_eliminar_comando_unidad",
                 (int(comando_id),),
+                commit=True,
             )
-            return affected > 0
+            return bool(rows and int(rows[0].get("filas_eliminadas") or 0) > 0)
         except Exception as exc:
             raise self.translate_sql_error(exc) from exc
 

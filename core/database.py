@@ -158,6 +158,36 @@ class DatabaseManager:
             finally:
                 cursor.close()
 
+    def call_procedure(
+        self,
+        proc_name: str,
+        params: Optional[Tuple[Any, ...]] = None,
+        *,
+        commit: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Invoca un procedimiento almacenado mediante cursor.callproc() y stored_results()."""
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.callproc(proc_name, list(params or ()))
+                rows: List[Dict[str, Any]] = []
+                for result in cursor.stored_results():
+                    columns = list(result.column_names)
+                    for raw_row in result.fetchall():
+                        rows.append(dict(zip(columns, raw_row)))
+                if commit:
+                    conn.commit()
+                return rows
+            except Exception:
+                if commit:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                raise
+            finally:
+                cursor.close()
+
     def check_health(self) -> Dict[str, Any]:
         """Ejecuta SELECT 1 real contra Amazon RDS y devuelve diagnóstico sanitizado sin exponer trazas."""
         started = time.perf_counter()
