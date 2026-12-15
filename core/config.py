@@ -114,7 +114,7 @@ class AppSettings:
         # Credenciales externas opcionales (tolerantes a cadena vacía)
         self._google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "").strip()
         self._gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-        self._gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip() or "gemini-2.5-flash-lite"
+        self._gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
         self._groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
         self._groq_stt_model: str = (
             os.getenv("GROQ_STT_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"

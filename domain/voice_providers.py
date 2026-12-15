@@ -110,9 +110,9 @@ class ProveedorVozBase(ABC):
 class AdaptadorGeminiVoz(ProveedorVozBase):
     """Adaptador HTTP asíncrono para Google Gemini GenerateContent API."""
 
-    def __init__(self, *, api_key: str, model: str = "gemini-2.5-flash-lite") -> None:
+    def __init__(self, *, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         self._api_key: str = (api_key or "").strip()
-        self._model: str = (model or "gemini-2.5-flash-lite").strip()
+        self._model: str = (model or "gemini-3.5-flash-lite").strip()
 
     @property
     def nombre(self) -> str:
