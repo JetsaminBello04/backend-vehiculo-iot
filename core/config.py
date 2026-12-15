@@ -174,11 +174,11 @@ class AppSettings:
 
     @staticmethod
     def _parse_cors_origins(raw_origins: str) -> List[str]:
-        """Normaliza orígenes CORS, quita espacios/barras finales, deduplica y excluye '*'."""
+        """Normaliza orígenes CORS en minúsculas, quita espacios/barras finales, deduplica y excluye '*'."""
         parsed: List[str] = []
         seen: set[str] = set()
         for item in raw_origins.split(","):
-            cleaned = item.strip().rstrip("/")
+            cleaned = item.strip().rstrip("/").lower()
             if not cleaned or cleaned == "*" or cleaned in seen:
                 continue
             seen.add(cleaned)

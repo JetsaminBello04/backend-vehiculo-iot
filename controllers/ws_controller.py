@@ -144,9 +144,8 @@ class WSController(BaseController):
                 and not self._ws_manager.has_other_guest_socket(vehiculo_id, client.reserva_id)
             ):
                 try:
-                    await self._invitado_service.cerrar_reserva_propia(
-                        usuario,
-                        estado_final="CANCELADA",
+                    await self._invitado_service.emitir_detener_seguridad(
+                        vehiculo_id,
                         motivo="DESCONEXION_WSS",
                     )
                 except Exception:
