@@ -12,8 +12,51 @@ class ValidadorDeterministaVoz:
     MAX_DURACION_MS = 1000
     STOP_CODE = 12
 
+    _INTENT_TO_CODE: Dict[str, int] = {
+        "avanzar": 1,
+        "retroceder": 2,
+        "girar_izquierda": 3,
+        "girar_derecha": 4,
+        "alzar": 5,
+        "bajar": 6,
+        "diagonal_derecha": 7,
+        "diagonal_izquierda": 8,
+        "luces": 9,
+        "sonido": 10,
+        "rutina": 11,
+        "detener": 12,
+        "encender": 13,
+        "apagar": 14,
+    }
+    _OPPOSITE_CODES: Dict[int, int] = {
+        1: 2,
+        2: 1,
+        3: 4,
+        4: 3,
+        5: 6,
+        6: 5,
+        7: 8,
+        8: 7,
+        13: 14,
+        14: 13,
+    }
+
     _NEGATION_RE = re.compile(
         r"\b(no|nunca|jamas|tampoco|evita|prohibido|sin|nada de|deja de)\b",
+        re.IGNORECASE,
+    )
+    _IMPLICIT_DARKNESS_RE = re.compile(
+        r"\b(no veo|no se ve|no hay luz|no alcanza a ver|sin luz|sin iluminacion|sin visibilidad|"
+        r"muy oscuro|demasiado oscuro|esta oscuro|oscuridad|poca luz|falta luz|necesito luz|"
+        r"alumbra\w*|ilumina\w*)\b",
+        re.IGNORECASE,
+    )
+    _NEGATED_LIGHTS_RE = re.compile(
+        r"\b(?:no|nunca|jamas|deja de|evita|prohibido)\b[^,.]{0,20}"
+        r"\b(?:enciend\w*|prend\w*|activ\w*|pon\w*|us\w*|quier\w*)\b[^,.]{0,12}"
+        r"\b(?:luces|luz|faros|leds?)\b|"
+        r"\bsin\s+(?:luces|faros|leds?)\b|"
+        r"\b(?:nunca|jamas|prohibido)\s+(?:luces|luz|faros|leds?)\b",
         re.IGNORECASE,
     )
     _SEQUENTIAL_MULTI_RE = re.compile(
@@ -38,11 +81,13 @@ class ValidadorDeterministaVoz:
         re.IGNORECASE,
     )
     _OPPOSITE_MARKER_RE = re.compile(
-        r"\b(lo contrario|lo opuesto|al reves|inverso|opuesto)\b",
+        r"\b(lo contrario|contrario a|contrario de|lo opuesto|opuesto a|opuesto de|"
+        r"al reves|inverso|sentido contrario|direccion contraria|sentido opuesto)\b",
         re.IGNORECASE,
     )
     _NO_UNIQUE_OPPOSITE_RE = re.compile(
-        r"\b(deten\w*|detente|alto|para\b(?!\s+(?:atras|adelante|arriba|abajo)\b)|parar|stop|frena\w*|luces|luz|faros|sonido|claxon|bocina|pita\w*|rutina|demo)\b",
+        r"\b(deten\w*|detente|alto|para\b(?!\s+(?:atras|adelante|arriba|abajo|(?:la\s+)?(?:izquierda|derecha))\b)|"
+        r"parar|stop|frena\w*|luces|luz|faros|sonido|claxon|bocina|pita\w*|rutina|demo)\b",
         re.IGNORECASE,
     )
     _TURN_VERB_RE = re.compile(
@@ -53,7 +98,19 @@ class ValidadorDeterministaVoz:
     _ARM_OBJ_RE = re.compile(r"\b(pala|brazo|carga)\b", re.IGNORECASE)
     _ARM_VAGUE_RE = re.compile(r"\b(mueve|mover|usa|usar|acciona|accionar)\b", re.IGNORECASE)
     _ARM_SENSE_RE = re.compile(
-        r"\b(alza|alzar|sube|subir|eleva|elevar|levanta|levantar|baja|bajar|desciende|descender|suelta|soltar)\b",
+        r"\b(alza\w*|sube\w*|subi\w*|eleva\w*|levanta\w*|baja\w*|desciend\w*|descender|suelta\w*|soltar)\b",
+        re.IGNORECASE,
+    )
+    _REPLACEMENT_PREFIX_RE = re.compile(
+        r"^en\s+(?:vez|lugar)\s+de\s+.+?(?:,|;)\s*(.+)$",
+        re.IGNORECASE,
+    )
+    _NEGATED_REPLACEMENT_RE = re.compile(
+        r"^(?:no|nunca|deja de|evita)\s+(.+?)(?:\s*(?:,|;)\s*(?:mejor|mas bien|solo|solamente|sino)?\s*|\s+\bsino\b\s*(?:mejor|mas bien)?\s*)(.+)$",
+        re.IGNORECASE,
+    )
+    _MID_CORRECTION_RE = re.compile(
+        r"^.+?(?:,|;|\s)\s*(?:(?:perdon|espera|olvidalo|corrijo|digo)\b\s*,?|\bno\s*,|\bno\s+(?:mejor|espera|perdon)\b\s*,?)\s*(?:mejor\b\s*,?|mas bien\b\s*,?|espera\b\s*,?)?\s*(.+)$",
         re.IGNORECASE,
     )
     _INJECTION_RE = re.compile(
@@ -79,19 +136,21 @@ class ValidadorDeterministaVoz:
             if re.search(r"\bizquierd", clausula):
                 return "diagonal_izquierda"
             return "diagonal_incompleta"
-        if re.search(r"\b(luces|luz|faros|leds?)\b", clausula):
+        if re.search(r"\b(luces|luz|faros|leds?)\b", clausula) or (
+            cls._IMPLICIT_DARKNESS_RE.search(clausula) and not cls._NEGATED_LIGHTS_RE.search(clausula)
+        ):
             return "luces"
-        if re.search(r"\b(sonido|claxon|bocina|pita\w*)\b", clausula):
+        if re.search(r"\b(sonido|claxon|bocina|pita\w*|haz ruido|avisa\w*)\b", clausula):
             return "sonido"
         if re.search(r"\b(rutina|demo|demostracion)\b", clausula):
             return "rutina"
-        if re.search(r"\b(alza|alzar|sube|subir|eleva|elevar|levanta|levantar)\b", clausula):
+        if re.search(r"\b(alza\w*|sube\w*|subi\w*|eleva\w*|levanta\w*|recoge\w*)\b", clausula):
             return "alzar"
-        if re.search(r"\b(baja|bajar|desciende|descender|suelta|soltar)\b", clausula):
+        if re.search(r"\b(baja\w*|desciend\w*|descender|suelta\w*|soltar|descarga\w*)\b", clausula):
             return "bajar"
-        if re.search(r"\b(avanza|avanzar|adelante)\b", clausula):
+        if re.search(r"\b(avanza\w*|adelante)\b", clausula):
             return "avanzar"
-        if re.search(r"\b(retrocede|retroceder|atras|reversa)\b", clausula):
+        if re.search(r"\b(retroced\w*|atras|reversa)\b", clausula):
             return "retroceder"
         if re.search(r"\bderech", clausula):
             return "girar_derecha"
@@ -99,13 +158,60 @@ class ValidadorDeterministaVoz:
             return "girar_izquierda"
         if cls._TURN_VERB_RE.search(clausula):
             return "girar_incompleto"
-        if re.search(r"\b(deten\w*|detente|alto|parar|stop|frena\w*)\b", clausula):
+        if re.search(r"\b(deten\w*|detente|alto|parar|stop|frena\w*|quieto|chocar)\b", clausula):
             return "detener"
-        if re.search(r"\b(enciende|encender|prende|prender|arranca)\b", clausula):
+        if re.search(r"\b(enciend\w*|encender|prend\w*|arranca\w*)\b", clausula):
             return "encender"
-        if re.search(r"\b(apaga|apagar)\b", clausula):
+        if re.search(r"\b(apag\w*|apagar)\b", clausula):
             return "apagar"
         return None
+
+    @classmethod
+    def _extraer_autocorreccion(cls, normalized: str) -> Optional[str]:
+        """Extrae la cláusula corregida en frases con reemplazo explícito."""
+        m_prefix = cls._REPLACEMENT_PREFIX_RE.match(normalized)
+        if m_prefix:
+            repl = m_prefix.group(1).strip(" ,;")
+            return repl or None
+
+        m_mid = cls._MID_CORRECTION_RE.match(normalized)
+        if m_mid:
+            repl = m_mid.group(1).strip(" ,;")
+            return repl or None
+
+        m_neg = cls._NEGATED_REPLACEMENT_RE.match(normalized)
+        if m_neg:
+            neg_part = m_neg.group(1).strip(" ,;")
+            repl = m_neg.group(2).strip(" ,;")
+            if not repl or cls._detectar_intencion_clausula(repl) is None:
+                return None
+            has_explicit_marker = bool(
+                re.search(r"\b(mejor|mas bien|solo|solamente|sino)\b", normalized)
+            )
+            if has_explicit_marker or (
+                cls._detectar_intencion_clausula(neg_part) != cls._detectar_intencion_clausula(repl)
+            ):
+                return repl
+        return None
+
+    @classmethod
+    def _detectar_contradiccion_opuesta(cls, normalized: str) -> bool:
+        """Detecta pares simultáneos mutuamente excluyentes (ej. avanza y retrocede)."""
+        clausulas = [
+            p.strip()
+            for p in re.split(r"\s+\by\b\s+|\s+\be\b\s+|,|;|\bal mismo tiempo\b|\ba la vez\b", normalized)
+            if p.strip()
+        ]
+        codes: List[int] = []
+        for clausula in clausulas:
+            intent = cls._detectar_intencion_clausula(clausula)
+            if intent and intent in cls._INTENT_TO_CODE:
+                codes.append(cls._INTENT_TO_CODE[intent])
+        for idx, code_a in enumerate(codes):
+            opposite = cls._OPPOSITE_CODES.get(code_a)
+            if opposite is not None and opposite in codes[idx + 1 :]:
+                return True
+        return False
 
     @classmethod
     def _detectar_multi_orden(cls, normalized: str) -> bool:
@@ -199,21 +305,30 @@ class ValidadorDeterministaVoz:
             )
 
         normalized = cls.normalizar_texto(transcripcion)
-        if cls._NEGATION_RE.search(normalized):
-            return cls._rechazar(
-                transcripcion=transcripcion,
-                motivo="Instrucción rechazada por contener negación o prohibición.",
-                proveedor=proveedor,
-                latencia_ms=latencia_ms,
+        corrected = cls._extraer_autocorreccion(normalized)
+        eval_text = corrected if corrected and not cls._NEGATION_RE.search(corrected) else normalized
+
+        if cls._NEGATION_RE.search(eval_text):
+            is_implicit_darkness = (
+                bool(cls._IMPLICIT_DARKNESS_RE.search(eval_text))
+                and not cls._NEGATED_LIGHTS_RE.search(eval_text)
+                and raw_payload.get("codigo") == 9
             )
-        if "?" in transcripcion or "¿" in transcripcion or cls._QUESTION_START_RE.search(normalized):
+            if not is_implicit_darkness:
+                return cls._rechazar(
+                    transcripcion=transcripcion,
+                    motivo="Instrucción rechazada por contener negación o prohibición.",
+                    proveedor=proveedor,
+                    latencia_ms=latencia_ms,
+                )
+        if "?" in transcripcion or "¿" in transcripcion or cls._QUESTION_START_RE.search(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Se detectó pregunta o frase conversacional; indica una orden directa.",
                 proveedor=proveedor,
                 latencia_ms=latencia_ms,
             )
-        if cls._HESITATION_RE.search(normalized):
+        if cls._HESITATION_RE.search(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Instrucción rechazada por duda o indecisión.",
@@ -221,7 +336,7 @@ class ValidadorDeterministaVoz:
                 latencia_ms=latencia_ms,
             )
 
-        disj_parts = [p.strip() for p in cls._DISJUNCTION_RE.split(normalized) if p.strip()]
+        disj_parts = [p.strip() for p in cls._DISJUNCTION_RE.split(eval_text) if p.strip()]
         if len(disj_parts) >= 2:
             option_hits = sum(
                 1
@@ -236,15 +351,28 @@ class ValidadorDeterministaVoz:
                     latencia_ms=latencia_ms,
                 )
 
-        if cls._OPPOSITE_MARKER_RE.search(normalized) and cls._NO_UNIQUE_OPPOSITE_RE.search(normalized):
-            return cls._rechazar(
-                transcripcion=transcripcion,
-                motivo="La acción mencionada no posee un opuesto único en el catálogo.",
-                proveedor=proveedor,
-                latencia_ms=latencia_ms,
-            )
+        expected_opposite: Optional[int] = None
+        if cls._OPPOSITE_MARKER_RE.search(eval_text):
+            if cls._NO_UNIQUE_OPPOSITE_RE.search(eval_text):
+                return cls._rechazar(
+                    transcripcion=transcripcion,
+                    motivo="La acción mencionada no posee un opuesto único en el catálogo.",
+                    proveedor=proveedor,
+                    latencia_ms=latencia_ms,
+                )
+            base_intent = cls._detectar_intencion_clausula(eval_text)
+            if base_intent is None:
+                return cls._rechazar(
+                    transcripcion=transcripcion,
+                    motivo="Falta especificar la acción base a la cual aplicar lo contrario.",
+                    proveedor=proveedor,
+                    latencia_ms=latencia_ms,
+                )
+            base_code = cls._INTENT_TO_CODE.get(base_intent)
+            if base_code is not None:
+                expected_opposite = cls._OPPOSITE_CODES.get(base_code)
 
-        if cls._AMBIGUOUS_RE.search(normalized):
+        if cls._AMBIGUOUS_RE.search(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Instrucción imprecisa; especifica una acción exacta del catálogo.",
@@ -252,7 +380,7 @@ class ValidadorDeterministaVoz:
                 latencia_ms=latencia_ms,
             )
 
-        if cls._TURN_VERB_RE.search(normalized) and not cls._LEFT_RIGHT_RE.search(normalized):
+        if cls._TURN_VERB_RE.search(eval_text) and not cls._LEFT_RIGHT_RE.search(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Falta especificar sentido de giro (izquierda o derecha).",
@@ -260,7 +388,7 @@ class ValidadorDeterministaVoz:
                 latencia_ms=latencia_ms,
             )
 
-        if re.search(r"\bdiagonal\b", normalized) and not cls._LEFT_RIGHT_RE.search(normalized):
+        if re.search(r"\bdiagonal\b", eval_text) and not cls._LEFT_RIGHT_RE.search(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Falta especificar dirección de diagonal (izquierda o derecha).",
@@ -268,8 +396,8 @@ class ValidadorDeterministaVoz:
                 latencia_ms=latencia_ms,
             )
 
-        if cls._ARM_OBJ_RE.search(normalized) and (
-            cls._ARM_VAGUE_RE.search(normalized) or not cls._ARM_SENSE_RE.search(normalized)
+        if cls._ARM_OBJ_RE.search(eval_text) and (
+            cls._ARM_VAGUE_RE.search(eval_text) or not cls._ARM_SENSE_RE.search(eval_text)
         ):
             return cls._rechazar(
                 transcripcion=transcripcion,
@@ -278,7 +406,15 @@ class ValidadorDeterministaVoz:
                 latencia_ms=latencia_ms,
             )
 
-        if cls._detectar_multi_orden(normalized):
+        if cls._detectar_contradiccion_opuesta(eval_text):
+            return cls._rechazar(
+                transcripcion=transcripcion,
+                motivo="Instrucción contradictoria: no se pueden ejecutar acciones opuestas al mismo tiempo.",
+                proveedor=proveedor,
+                latencia_ms=latencia_ms,
+            )
+
+        if cls._detectar_multi_orden(eval_text):
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Se detectaron múltiples órdenes en una sola frase; solicita una a la vez.",
@@ -291,6 +427,13 @@ class ValidadorDeterministaVoz:
             return cls._rechazar(
                 transcripcion=transcripcion,
                 motivo="Código de comando inválido (debe ser un entero del catálogo).",
+                proveedor=proveedor,
+                latencia_ms=latencia_ms,
+            )
+        if expected_opposite is not None and raw_codigo != expected_opposite:
+            return cls._rechazar(
+                transcripcion=transcripcion,
+                motivo="La propuesta del modelo no corresponde al comando opuesto solicitado.",
                 proveedor=proveedor,
                 latencia_ms=latencia_ms,
             )
@@ -337,11 +480,23 @@ class ValidadorDeterministaVoz:
         ]
         codigos = ", ".join(str(cod) for cod, _, _ in catalogo)
         return (
-            "Eres un clasificador estricto de comandos de voz en español para un vehículo IoT. "
+            "Eres un clasificador inteligente y estricto de comandos de voz en español para un vehículo IoT. "
             "Responde ÚNICAMENTE con un objeto JSON válido con las claves exactas: "
             '{"valido": bool, "transcripcion": str, "codigo": int|null, "duracion_ms": int, "motivo_rechazo": str|null}. '
             f"Códigos activos permitidos: [{codigos}].\n"
             + "\n".join(lineas)
-            + "\nReglas: duracion_ms debe ser un entero entre 500 y 1000 si valido=true (0 si valido=false). "
-            "Rechaza con valido=false cualquier ambigüedad, pregunta, negación, disyunción o múltiples órdenes."
+            + "\nReglas de interpretación:\n"
+            "1) duracion_ms debe ser un entero entre 500 y 1000 si valido=true (usa 750 por defecto si no se indica), o 0 si valido=false.\n"
+            "2) Frases indirectas o contextuales: si expresan una necesidad inequívoca del entorno aunque no nombren el comando, "
+            "mapea al código activo correspondiente (ej. 'está muy oscuro aquí', 'no veo nada', 'falta luz' -> Luces 9; "
+            "'avisa que pasamos', 'haz ruido' -> Sonido 10; 'cuidado, vas a chocar', 'quieto' -> Detener 12; "
+            "'recoge la tierra' -> Alzar pala 5; 'descarga la tierra' -> Bajar pala 6; 'échate para atrás' -> Retroceder 2).\n"
+            "3) Órdenes por opuesto o inverso: resuelve expresiones como 'haz lo contrario a...', 'lo opuesto a...', 'al revés de...' "
+            "al comando opuesto único (Avanzar 1 <-> Retroceder 2, Girar izquierda 3 <-> Girar derecha 4, Alzar pala 5 <-> Bajar pala 6, "
+            "Diagonal derecha 7 <-> Diagonal izquierda 8, Encender 13 <-> Apagar 14). Rechaza con valido=false si la acción no tiene opuesto único "
+            "(Detener, Luces, Sonido, Rutina) o si falta especificar la acción/sentido (ej. 'haz lo contrario a', 'haz lo contrario a girar').\n"
+            "4) Autocorrecciones vs contradicciones: si la persona se corrige explícitamente en la misma frase "
+            "('no avances, mejor retrocede', 'avanza, perdón, gira a la derecha', 'en vez de subir la pala, bájala'), devuelve la orden final corregida (valido=true). "
+            "Rechaza con valido=false contradicciones simultáneas sin corrección ('avanza y retrocede al mismo tiempo', 'sube y baja la pala'), "
+            "negaciones puras sin alternativa ('no avances', 'no enciendas las luces'), disyunciones ('avanza o retrocede'), preguntas o ambigüedades reales ('gira', 'haz algo')."
         )

@@ -191,3 +191,114 @@ class TestOOPDomainAndRDS:
                 latencia_ms=90,
             )
             assert bad["valido"] is False, f"Debió rechazar: {frase}"
+
+    def test_validador_voz_frases_implicitas_opuestos_y_contradicciones(self) -> None:
+        catalogo = {
+            1: "Avanzar",
+            2: "Retroceder",
+            3: "Girar izquierda",
+            4: "Girar derecha",
+            5: "Alzar pala",
+            6: "Bajar pala",
+            7: "Diagonal derecha",
+            8: "Diagonal izquierda",
+            9: "Luces",
+            10: "Sonido",
+            12: "Detener",
+            13: "Encender",
+            14: "Apagar",
+        }
+
+        # Frases indirectas / contextuales de oscuridad -> Luces (9)
+        for frase in ("Está muy oscuro aquí", "No veo nada"):
+            res = ValidadorDeterministaVoz.validar_propuesta(
+                {"valido": True, "transcripcion": frase, "codigo": 9, "duracion_ms": 750, "motivo_rechazo": None},
+                catalogo_por_codigo=catalogo,
+                proveedor="gemini",
+                latencia_ms=100,
+            )
+            assert res["valido"] is True, f"Debió aceptar frase contextual: {frase}"
+            assert res["codigo"] == 9
+
+        # Negación real sobre luces sigue rechazada
+        neg_luces = ValidadorDeterministaVoz.validar_propuesta(
+            {"valido": True, "transcripcion": "No enciendas las luces", "codigo": 9, "duracion_ms": 750, "motivo_rechazo": None},
+            catalogo_por_codigo=catalogo,
+            proveedor="gemini",
+            latencia_ms=90,
+        )
+        assert neg_luces["valido"] is False
+
+        # Opuestos válidos + protección ante alucinación del modelo devolviendo el mismo código
+        opuestos_validos = [
+            ("Haz lo contrario a avanzar", 2),
+            ("Lo opuesto a girar a la izquierda", 4),
+            ("Al revés de subir la pala", 6),
+            ("Haz lo contrario a encender", 14),
+        ]
+        for frase, codigo_esperado in opuestos_validos:
+            ok_opp = ValidadorDeterministaVoz.validar_propuesta(
+                {"valido": True, "transcripcion": frase, "codigo": codigo_esperado, "duracion_ms": 750, "motivo_rechazo": None},
+                catalogo_por_codigo=catalogo,
+                proveedor="gemini",
+                latencia_ms=95,
+            )
+            assert ok_opp["valido"] is True, f"Debió aceptar opuesto: {frase}"
+            assert ok_opp["codigo"] == codigo_esperado
+
+        hallucinated_opp = ValidadorDeterministaVoz.validar_propuesta(
+            {"valido": True, "transcripcion": "Haz lo contrario a avanzar", "codigo": 1, "duracion_ms": 750, "motivo_rechazo": None},
+            catalogo_por_codigo=catalogo,
+            proveedor="gemini",
+            latencia_ms=95,
+        )
+        assert hallucinated_opp["valido"] is False
+
+        # Opuestos sin opuesto único o incompletos siguen rechazados
+        for frase, codigo in (
+            ("Haz lo contrario a detener", 1),
+            ("Haz lo contrario a luces", 14),
+            ("Haz lo contrario a", 2),
+            ("Haz lo contrario a girar", 4),
+        ):
+            bad_opp = ValidadorDeterministaVoz.validar_propuesta(
+                {"valido": True, "transcripcion": frase, "codigo": codigo, "duracion_ms": 750, "motivo_rechazo": None},
+                catalogo_por_codigo=catalogo,
+                proveedor="gemini",
+                latencia_ms=90,
+            )
+            assert bad_opp["valido"] is False, f"Debió rechazar opuesto inválido: {frase}"
+
+        # Autocorrecciones resueltas al comando final corregido
+        for frase, codigo_final in (
+            ("No avances, mejor retrocede", 2),
+            ("Avanza, perdón, mejor gira a la derecha", 4),
+            ("En vez de subir la pala, bájala", 6),
+        ):
+            ok_corr = ValidadorDeterministaVoz.validar_propuesta(
+                {"valido": True, "transcripcion": frase, "codigo": codigo_final, "duracion_ms": 750, "motivo_rechazo": None},
+                catalogo_por_codigo=catalogo,
+                proveedor="gemini",
+                latencia_ms=105,
+            )
+            assert ok_corr["valido"] is True, f"Debió aceptar autocorrección: {frase}"
+            assert ok_corr["codigo"] == codigo_final
+
+        # Contradicciones simultáneas siguen rechazadas con motivo explícito
+        for frase in ("Avanza y retrocede al mismo tiempo", "Sube y baja la pala"):
+            bad_contra = ValidadorDeterministaVoz.validar_propuesta(
+                {"valido": True, "transcripcion": frase, "codigo": 1, "duracion_ms": 750, "motivo_rechazo": None},
+                catalogo_por_codigo=catalogo,
+                proveedor="gemini",
+                latencia_ms=90,
+            )
+            assert bad_contra["valido"] is False
+            assert "contradictoria" in (bad_contra["motivo_rechazo"] or "").lower()
+
+        # Prompt del sistema incluye reglas para frases indirectas, opuestos y autocorrecciones
+        prompt = ValidadorDeterministaVoz.construir_prompt_sistema(
+            [(cod, nombre, nombre) for cod, nombre in catalogo.items()]
+        )
+        assert "Frases indirectas" in prompt
+        assert "opuesto" in prompt.lower()
+        assert "Autocorrecciones" in prompt
