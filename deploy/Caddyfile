@@ -22,9 +22,7 @@
 	reverse_proxy 127.0.0.1:8000
 
 	log {
-		output file C:/caddy/logs/iot-backend.log {
-			roll_size 10mb
-			roll_keep 5
-		}
+		output stdout
+		format console
 	}
 }
