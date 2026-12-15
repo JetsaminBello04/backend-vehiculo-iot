@@ -23,9 +23,9 @@ if not exist "%CADDY_FILE%" (
     goto :fail
 )
 
-findstr /C:"[TU_DOMINIO]" "%CADDY_FILE%" >nul 2>&1
+findstr /B /C:"[TU_DOMINIO].duckdns.org" "%CADDY_FILE%" >nul 2>&1
 if not errorlevel 1 (
-    echo [ERROR] Aun existe el marcador [TU_DOMINIO] en "%CADDY_FILE%".
+    echo [ERROR] Aun existe el marcador [TU_DOMINIO].duckdns.org en "%CADDY_FILE%".
     echo         Reemplazalo por tu subdominio real de DuckDNS antes de iniciar.
     goto :fail
 )
